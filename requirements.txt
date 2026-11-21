@@ -2,6 +2,3 @@ torch
 torchvision
 numpy
 pillow
-matplotlib
-pandas
-tqdm

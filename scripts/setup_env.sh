@@ -7,4 +7,4 @@ requirements="${1:-requirements-mesonet.txt}"
 "$python_bin" -m venv "$venv_dir"
 "$venv_dir/bin/python" -m pip install --upgrade pip
 "$venv_dir/bin/python" -m pip install -r "$requirements"
-"$venv_dir/bin/python" -c 'import torch, torchvision; print("torch",torch.__version__,"torchvision",torchvision.__version__)'
+"$venv_dir/bin/python" -c 'import torch,torchvision; print("torch",torch.__version__,"torchvision",torchvision.__version__)'
