@@ -1,131 +1,113 @@
-# DataLab A3 — Training robust neural networks
+# Greedy Norm Selection in Dual-Norm Adversarial Training
 
-CIFAR-10 starter for the IASD DataLab course. The starter retains the original
-small convolutional network and checkpoint interface. The objective is to study
-and improve robustness through well-controlled experiments.
+DataLab A3 project, Master IASD (Université Paris Dauphine–PSL), 2026–2027.
+**Rim Boughanmi, Linduo Li, Franck Chen.**
 
-## Submission contract
+Robustness to one kind of adversarial perturbation does not carry over to another. **Multi Steepest Descent (MSD)** trains a classifier against both ℓ∞ and ℓ2 attacks: at every attack step it computes one ℓ∞ update and one ℓ2 update, and keeps the one with the higher loss. We ask whether this greedy, per-step choice is worth the extra computation.
 
-Keep `model.py` at the repository root and expose a `torch.nn.Module` subclass
-called `Net`, constructible with no arguments. Keep this method signature:
+Full write-up: [`report.pdf`](report.pdf) · presentation: [`slides.pdf`](slides.pdf).
 
-```python
-def load_for_testing(self, project_dir='./'):
-    ...
+## Study
+
+Six models were trained on CIFAR-10 with the same PreAct ResNet-18, the same 45k/5k train/validation split (seed 20261119) and the same schedule: 30 epochs, batch size 128, SGD with momentum 0.9 and weight decay 5e-4, peak learning rate 0.05 after 3 warm-up epochs, then cosine decay. Adversarial training uses 10 attack steps with (ε∞, ε2) = (0.03, 0.5) and (α∞, α2) = (0.003, 0.1).
+
+| Method | What it does |
+|---|---|
+| Natural | Clean cross-entropy only |
+| PGD-ℓ∞ / PGD-ℓ2 | Adversarial training against a single norm |
+| **MSD-Greedy** | At each step, keep the ℓ∞ or ℓ2 candidate with the higher loss |
+| MSD-Random | At each step, pick one of the two candidates at random (ablation of the greedy rule) |
+| Fixed-Mix | Draw one norm per image at the start and keep it for the whole attack |
+
+Accuracy (%) under APGD-CE on the same 512 validation images; Score = ℓ∞ + ℓ2 accuracy, Both = correct under both attacks; training time on one NVIDIA T4:
+
+| Method | Clean | ℓ∞ | ℓ2 | Score | Both | Time (h) |
+|---|---:|---:|---:|---:|---:|---:|
+| Natural | 91.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.46 |
+| PGD-ℓ∞ | 80.08 | 46.68 | 56.84 | 103.52 | 46.48 | 3.54 |
+| PGD-ℓ2 | 85.35 | 24.61 | 62.70 | 87.30 | 24.61 | 3.51 |
+| MSD-Greedy | 79.30 | 41.41 | 62.11 | 103.52 | 41.41 | 5.52 |
+| MSD-Random | 85.74 | 33.01 | 62.50 | 95.51 | 33.01 | 5.48 |
+| Fixed-Mix | 81.64 | 40.82 | 62.30 | 103.12 | 40.82 | 3.38 |
+
+**Main finding.** The greedy rule gives a clearly stronger attack on frozen models, but the model trained with it is not clearly more robust than Fixed-Mix, which needs 38.8% less training time. Attack strength and the robustness of the trained model have to be measured separately. All results come from one training seed; the report gives bootstrap intervals and paired per-image analyses.
+
+## What is in this repository
+
+This repository contains the **MSD-Greedy** training pipeline, its PGD validation, tests, and the checkpoint submitted to the course platform. The other five methods and the APGD evaluation are described in the report; their code is not included here.
+
+```text
+.
+├── model.py                 # Net: PreAct ResNet-18, loads models/default_model.pth (platform interface)
+├── models/default_model.pth # Submitted checkpoint
+├── networks/preact_resnet.py
+├── attacks/
+│   ├── common.py            # Projections, gradient and loss helpers
+│   └── msd.py               # Greedy MSD attack (ℓ∞ / ℓ2)
+├── data.py                  # Fixed stratified 45k/5k split and data loaders
+├── msd_train.py             # Training loop: warm-up + cosine schedule, checkpoints, early stopping
+├── msd_eval.py              # PGD-ℓ∞ / PGD-ℓ2 validation
+├── run_msd.py               # Command-line entry point for training
+├── test_project.py          # Clean accuracy of a project directory (course test)
+├── tests/                   # CPU unit tests (no download, no training)
+├── scripts/                 # Data download, Slurm job, environment setup, checkpoint export
+├── report.pdf
+└── slides.pdf
 ```
 
-The evaluator constructs `Net()`, moves it to the evaluation device, then calls
-`load_for_testing(project_dir=...)`. All checkpoint paths must be relative to
-that directory. The default checkpoint is `models/default_model.pth`; commit the
-selected checkpoint, not the dataset. A custom training checkpoint is not selected
-automatically by the evaluator.
-
-`forward` receives floating-point images with shape `(N, 3, 32, 32)` and pixel
-values in `[0, 1]`, produced by `ToTensor()` without external normalisation.
-Return finite class scores with shape `(N, 10)`. The baseline returns
-log-probabilities. Keep the input differentiable so gradient-based attacks can be
-computed; apply any required normalisation inside your model. Do not rely on
-absolute paths, network access or the caller's current working directory.
-
-## Local environment and baseline
+## How to run
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+git clone https://github.com/f-chen88/datalab-a3.git
+cd datalab-a3
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# Unit tests (CPU only, a few seconds)
+python -m unittest discover -s tests -v
+
+# Download CIFAR-10 into ./data
 python scripts/download_data.py --data-dir ./data
-python model.py --device cpu --data-dir ./data
-# Force a new training run (this replaces the selected checkpoint):
-python model.py --force-train --num-epochs 10 --data-dir ./data
-python test_project.py . --data-dir ./data --num-samples 5
+
+# Clean accuracy of the submitted checkpoint on the 1,024-image local validation set
+python test_project.py . --data-dir ./data
 ```
 
-`--download` is also accepted by `model.py` and `test_project.py` when downloads
-are appropriate. Compute jobs should use data downloaded in advance. The baseline
-uses the first 1,024 examples of the **training split** for local validation;
-the platform uses the separate CIFAR-10 test split. Do not tune on test labels.
-Local and platform values need not match.
+### Train MSD-Greedy
 
-The local test measures natural accuracy only; it does **not** demonstrate
-adversarial robustness. Randomised models can use `--num-samples` to average
-correct predictions over repeated forward calls. This is not a majority vote.
-
-Test from another directory using absolute paths:
+Training needs a GPU. To reproduce the report's setting (30 epochs, 10 attack steps):
 
 ```bash
-project_dir="$PWD"
-cd /tmp
-"$project_dir/.venv/bin/python" "$project_dir/test_project.py" "$project_dir" \
-  --data-dir "$project_dir/data" --device cpu
+python run_msd.py --data-dir ./data --output-dir runs/msd_greedy --epochs 30
 ```
 
-The local natural-accuracy calculation now accumulates every batch, including a
-short final batch. Older versions returned only the final batch's accuracy.
-`net.eval()` is used for evaluation. Old displayed scores should not be treated
-as a numerical reference for this corrected calculation.
+`run_msd.py --help` lists every option (budgets, step sizes, learning rate, validation frequency, early-stopping patience, seed). The run writes `config.json`, `history.jsonl`, `best.pth` and `last.pth` to the output directory, and is selected on the sum of PGD-ℓ∞ and PGD-ℓ2 accuracies on a fixed 1,024-image validation probe.
 
-## MesoNET / Juliet
-
-Your account profile must be complete and the teacher must have added you to the
-IASD project. Use your assigned project account; no teacher account is embedded
-in these scripts. Juliet was checked on 11 November 2026: Python 3.9.25 and the
-`mesonet` partition are available. No module command was present in that session.
-
-A separate requirements file reproduces the already tested teaching-demo stack:
-Torch 2.0.1+cu117, torchvision 0.15.2+cu117, NumPy 1.26.4. These pins are **only**
-for that Python 3.9 / CUDA 11.7 environment. Generic `requirements.txt` remains
-unpinned for other supported Python environments; do not use the Juliet pins on
-Python 3.13. Use an appropriate official PyTorch build if the cluster changes.
+To make a trained run the evaluated model:
 
 ```bash
-# On Juliet, after copying/cloning your project:
-bash scripts/setup_env.sh
-export DATALAB_DATA="$PWD/data"  # or a persistent data directory you can access
+python scripts/export_checkpoint.py --checkpoint runs/msd_greedy/best.pth --output models/default_model.pth
+```
+
+### On the MesoNET / Juliet cluster (Slurm)
+
+```bash
+bash scripts/setup_env.sh                      # creates .venv with requirements-mesonet.txt
+export DATALAB_DATA="$PWD/data"
 .venv/bin/python scripts/download_data.py --data-dir "$DATALAB_DATA"
 export DATALAB_ACCOUNT=YOUR_ASSIGNED_PROJECT_ACCOUNT
-bash scripts/submit.sh --num-epochs 10 --batch-size 64
+bash scripts/submit.sh --epochs 30             # extra arguments are passed to run_msd.py
 squeue -u "$USER"
-tail -f logs/datalab-a3-JOBID.out
 ```
 
-The example requests one GPU, four CPU cores, 8 GiB RAM and 30 minutes. Adjust the
-request to your measured workload and allocation; it is not a runtime guarantee.
-The wrapper creates `logs/` **before** submitting. `DATALAB_VENV` and
-`DATALAB_PYTHON` may select a different environment/interpreter. For a generic
-installation: `bash scripts/setup_env.sh requirements.txt`.
+`submit.sh` requests one GPU, 4 CPUs, 16 GB of RAM and 12 hours on the `mesonet` partition; each can be changed with `DATALAB_PARTITION`, `DATALAB_GRES`, `DATALAB_CPUS`, `DATALAB_MEM` and `DATALAB_TIME`. Logs go to `logs/`.
 
-Optional rsync workflow, from your local project:
+## Model interface (course platform)
 
-```bash
-export DATALAB_REMOTE=juliet:/home/YOUR_ID/datalab-a3
-bash scripts/push.sh
-# Later, retrieve logs without checkpoints or datasets:
-bash scripts/pull.sh
-```
+`model.py` exposes `Net`, built with no arguments. The evaluator calls `Net().load_for_testing(project_dir)`, which loads `models/default_model.pth` relative to that directory. `forward` takes images of shape `(N, 3, 32, 32)` with values in `[0, 1]` and returns log-probabilities of shape `(N, 10)`; inputs stay differentiable so gradient-based attacks can be run.
 
-Push excludes data, logs, environments and checkpoints. The initial checkpoint is
-therefore not copied by push; the training job creates it. Retrieve the selected
-checkpoint explicitly before committing it for evaluation. No `--delete` is used.
+## References
 
-## Experiments and submission checks
+[1] P. Maini, E. Wong, J. Z. Kolter. *Adversarial Robustness Against the Union of Multiple Perturbation Models.* ICML 2020.
 
-Study one or two ideas thoroughly. Keep seeds, configuration, validation split,
-training cost and checkpoint selection explicit. Compare attack budgets and
-computation fairly, perform ablations, interpret trends and report limitations.
-A weak attack is not proof of robustness. Randomised defences need attacks that
-account for the randomness (EOT).
-
-Before submission, test a fresh clone, verify `load_for_testing` loads the intended
-checkpoint, and run `python -m unittest discover -s tests -v`. The controlled tests
-need only CPU and do not download CIFAR-10 or train a network.
-
-Course deadlines and oral/report requirements are announced on the course site.
-This README does not invent an A3 Classroom link or change the presentation format.
-
-## Starter provenance
-
-Adapted from the original private Master-IASD A3 starter:
-`Master-IASD/data-science-lab-autumn-2025-assignment3-2025-prds_assignment3_base_repos`
-at commit `a4d66cc763897ad462e8fb6cbba27514e3012411`. The original repository and its history are preserved.
-This clean starter contains the original lightweight baseline checkpoint and the
-2026 MesoNET and validation updates, without copying the former LFS history.
+The project started from the Master IASD A3 starter repository.
